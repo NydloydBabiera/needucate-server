@@ -19,10 +19,37 @@ test('Gemini transport sends authenticated JSON with a timeout', async () => {
 test('Gemini transport handles HTTP, timeout and connection failures', async () => {
   for (const status of [401, 429, 500, 504]) {
     const client = createGeminiClient({ apiKey: 'test', fetchImpl: async () => new Response('secret', { status }) });
-    await assert.rejects(client.generateContent('test', {}), error => error.status === status && !error.message.includes('secret'));
+    await assert.rejects(client.generateContent('test', {}), error => {
+      assert.equal(error.status, status);
+      assert.equal(error.upstreamStatus, status);
+      assert.ok(!error.message.includes('secret'));
+      if (status === 504) assert.equal(error.timeoutSource, 'gemini_http_504');
+      return true;
+    });
   }
-  for (const [error, status] of [[new DOMException('secret', 'TimeoutError'), 504], [new TypeError('secret'), 502]]) {
-    const client = createGeminiClient({ apiKey: 'test', fetchImpl: async () => { throw error; } });
-    await assert.rejects(client.generateContent('test', {}), result => result.status === status && !result.message.includes('secret'));
+  const connectionFailure = new TypeError('secret', { cause: { code: 'ECONNRESET' } });
+  for (const [error, status] of [[new DOMException('secret', 'TimeoutError'), 504], [connectionFailure, 502]]) {
+    const client = createGeminiClient({ apiKey: 'test', timeout: 500, fetchImpl: async () => { throw error; } });
+    await assert.rejects(client.generateContent('test', {}), result => {
+      assert.equal(result.status, status);
+      assert.ok(!result.message.includes('secret'));
+      if (status === 504) {
+        assert.equal(result.timeoutSource, 'gemini_request_timeout');
+        assert.equal(result.timeoutMs, 500);
+        assert.ok(result.elapsedMs >= 0);
+      } else {
+        assert.equal(result.upstreamFailure, 'gemini_transport');
+        assert.equal(result.networkCode, 'ECONNRESET');
+      }
+      return true;
+    });
   }
+  const invalidJson = createGeminiClient({
+    apiKey: 'test',
+    fetchImpl: async () => new Response('not JSON'),
+  });
+  await assert.rejects(invalidJson.generateContent('test', {}), {
+    status: 502,
+    upstreamFailure: 'gemini_invalid_json',
+  });
 });

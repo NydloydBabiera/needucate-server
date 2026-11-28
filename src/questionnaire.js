@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readGeminiJson } from "./gemini.js";
 import { HttpError } from "./errors.js";
 
 export const requestSchema = z
@@ -50,46 +51,11 @@ export function createQuestionnaireGenerator(client, model) {
         responseJsonSchema: z.toJSONSchema(schema),
       },
     });
-    const candidate = response.candidates?.[0];
-    const refused =
-      Boolean(response.promptFeedback?.blockReason) ||
-      [
-        "SAFETY",
-        "RECITATION",
-        "BLOCKLIST",
-        "PROHIBITED_CONTENT",
-        "SPII",
-        "IMAGE_SAFETY",
-      ].includes(candidate?.finishReason);
-    if (refused) {
-      throw new HttpError(
-        422,
-        "GENERATION_REFUSED",
-        "The requested topic could not be used to generate a questionnaire.",
-      );
-    }
-    if (candidate?.finishReason !== "STOP") {
-      throw new HttpError(
-        502,
-        "GENERATION_INCOMPLETE",
-        "Questionnaire generation did not complete. Try fewer questions.",
-      );
-    }
-    let data;
-    try {
-      data = JSON.parse(
-        candidate.content?.parts
-          ?.filter((part) => !part.thought && typeof part.text === "string")
-          .map((part) => part.text)
-          .join("") || "",
-      );
-    } catch {
-      throw new HttpError(
-        502,
-        "INVALID_GENERATION",
-        "The generated questionnaire was invalid. Please try again.",
-      );
-    }
+    const data = readGeminiJson(response, {
+      refused: "The requested topic could not be used to generate a questionnaire.",
+      incomplete: "Questionnaire generation did not complete. Try fewer questions.",
+      invalid: "The generated questionnaire was invalid. Please try again.",
+    });
     const parsed = schema.safeParse(data);
     if (
       !parsed.success ||

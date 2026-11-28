@@ -1,4 +1,5 @@
-import { createGeminiClient } from "./gemini.js";
+import { createGeminiClient, defaultGeminiTimeoutMs } from "./gemini.js";
+import { createStudentFeedbackGenerators } from "./student-feedback.js";
 import { createApp } from "./app.js";
 import { createQuestionnaireGenerator } from "./questionnaire.js";
 
@@ -11,12 +12,20 @@ if (
 const port = Number(process.env.PORT || 3000);
 if (!Number.isInteger(port) || port < 1 || port > 65535)
   throw new Error("PORT must be an integer between 1 and 65535.");
-const client = createGeminiClient({ apiKey: process.env.GEMINI_API_KEY });
+const timeout = Number(process.env.GEMINI_TIMEOUT_MS ?? defaultGeminiTimeoutMs);
+if (!Number.isInteger(timeout) || timeout < 1 || timeout > 2_147_483_647)
+  throw new Error(
+    "GEMINI_TIMEOUT_MS must be an integer between 1 and 2147483647.",
+  );
+const client = createGeminiClient({
+  apiKey: process.env.GEMINI_API_KEY,
+  timeout,
+});
+const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+const feedbackModel = process.env.GEMINI_FEEDBACK_MODEL?.trim() || "gemini-3.5-flash-lite";
 const app = createApp({
-  generateQuestionnaire: createQuestionnaireGenerator(
-    client,
-    process.env.GEMINI_MODEL || "gemini-3.8-flash",
-  ),
+  generateQuestionnaire: createQuestionnaireGenerator(client, model),
+  ...createStudentFeedbackGenerators(client, feedbackModel),
 });
 const server = app.listen(port, () =>
   console.log(`Questionnaire API listening on http://localhost:${port}`),

@@ -3,12 +3,61 @@ import assert from 'node:assert/strict';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
 import { createQuestionnaireGenerator } from '../src/questionnaire.js';
+import { createStudentFeedbackGenerators } from '../src/student-feedback.js';
 
 const input = { topic: 'JavaScript', questionCount: 1, difficulty: 'medium', questionType: 'multiple_choice', language: 'English' };
 const output = { title: 'JavaScript quiz', questions: [{ question: 'Which declares a constant?', options: ['const', 'let', 'var', 'def'], answer: 'const', explanation: 'const declares a binding that cannot be reassigned.' }] };
 const silent = { error() {} };
 const completed = data => ({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(data) }] } }] });
 const mockClient = response => ({ generateContent: async () => response });
+
+test('weekly feedback routes validate scores and match results to students without sending names to Gemini', async () => {
+  const students = [
+    { name: 'Ana', scores: [{ label: 'Quiz', score: 7, maxScore: 10 }] },
+    { name: 'Ben', scores: [{ label: 'Quiz', score: 10, maxScore: 10 }] },
+  ];
+  const assessment = {
+    performanceSummary: 'Ana earned 7 out of 10.',
+    evidenceLimitations: 'Item-level results are unavailable.',
+    formativeChecks: [{ task: 'Compare 1/2 and 2/3.', successCriteria: 'Explain why 2/3 is larger.' }],
+  };
+  const calls = [];
+  const client = {
+    async generateContent(_model, payload) {
+      calls.push(payload);
+      return completed({ students: calls.length === 1
+        ? [
+            { studentId: 2, recommendations: ['Try an extension task.'] },
+            { studentId: 1, recommendations: ['Practice with visual models.'] },
+          ]
+        : [{ studentId: 1, ...assessment }] });
+    },
+  };
+  const app = createApp({ ...createStudentFeedbackGenerators(client, 'gemini-3.8-flash') });
+  await request(app).post('/api/assessments').send({ students }).expect(400);
+  await request(app).post('/api/recommendations').send({
+    topic: 'Fractions',
+    students: [{ name: 'Ana', scores: [{ label: 'Quiz', score: 11, maxScore: 10 }] }],
+  }).expect(400);
+  assert.equal(calls.length, 0);
+
+  const recommendations = await request(app).post('/api/recommendations')
+    .send({ melc: 'Compare fractions', students }).expect(200);
+  assert.deepEqual(recommendations.body.data.students, [
+    { ...students[0], recommendations: ['Practice with visual models.'] },
+    { ...students[1], recommendations: ['Try an extension task.'] },
+  ]);
+  const result = await request(app).post('/api/assessments')
+    .send({ topic: 'Fractions', students: students.slice(0, 1) }).expect(200);
+  assert.deepEqual(result.body.data.students, [{ ...students[0], ...assessment }]);
+  assert.deepEqual(JSON.parse(calls[0].contents[0].parts[0].text), {
+    melc: 'Compare fractions',
+    students: students.map(({ scores }, index) => ({ studentId: index + 1, scores })),
+  });
+  assert.notEqual(calls[0].systemInstruction.parts[0].text, calls[1].systemInstruction.parts[0].text);
+  assert.deepEqual(calls[0].generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
+  assert.deepEqual(calls[1].generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
+});
 
 test('valid request flows through structured Gemini integration', async () => {
   let payload;

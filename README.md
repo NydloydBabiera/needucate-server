@@ -1,6 +1,36 @@
-# Questionnaire API
+# Education API
 
 Node.js 22+ and Express API that generates educational questionnaires from a topic using Google Gemini. No database is required.
+
+## Generate weekly student feedback
+
+Send `Content-Type: application/json` to either endpoint.
+
+| Endpoint | Fields returned for each student |
+| --- | --- |
+| `POST /api/recommendations` | `recommendations`, up to three suggested learning activities or teaching actions |
+| `POST /api/assessments` | `performanceSummary`, `evidenceLimitations`, and `formativeChecks`, each with a `task` and `successCriteria` |
+
+Both endpoints accept the same request body.
+
+```json
+{
+  "melc": "Compare fractions with unlike denominators",
+  "students": [
+    {
+      "name": "Ana Santos",
+      "scores": [
+        { "label": "Equivalent fractions quiz", "score": 7, "maxScore": 10 },
+        { "label": "Comparing fractions exit ticket", "score": 3, "maxScore": 5 }
+      ]
+    }
+  ]
+}
+```
+
+Supply `melc`, `topic`, or both, and include 1 to 12 students with 1 to 10 scores each. Scores must be between zero and the positive `maxScore`. Use activity labels that describe what was scored.
+
+The response's `data` contains the supplied weekly context and a `students` array in request order. Each entry contains the original name and scores alongside the generated feedback. The server uses a fixed introductory prompt and sends scores and request-local student IDs to Gemini. Student names are added to the response locally. The generation endpoints share a rate limit of 20 requests per minute per IP.
 
 ## Run
 
@@ -18,7 +48,9 @@ Environment variables:
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | GEMINI_API_KEY | Required Google Gemini API key | none |
-| GEMINI_MODEL | Gemini model supporting structured JSON output | gemini-3.8-flash |
+| GEMINI_MODEL | Gemini model for questionnaires | gemini-3.8-flash |
+| GEMINI_FEEDBACK_MODEL | Gemini model for assessments and recommendations | gemini-3.5-flash-lite |
+| GEMINI_TIMEOUT_MS | Server deadline for a Gemini request, in milliseconds | 120000 |
 | PORT | HTTP port | 3000 |
 
 ## Generate a questionnaire
@@ -68,7 +100,11 @@ Short answer questions return `options: []`. Answers and explanations are always
 
 `GET /health` returns `{"status":"ok"}` as a liveness check; it does not contact Google Gemini.
 
-Errors use `{"error":{"code":"...","message":"..."}}`. Validation errors also include `details`. Status codes: 400 invalid input/JSON, 413 oversized body, 415 unsupported content type, 422 model refusal, 429 local rate limit, 502 failed/invalid upstream generation, 503 upstream rate limit, 504 timeout. Requests are limited to 20 per minute per IP, with a 16 KB body limit and a 60 second Google Gemini timeout. No automatic upstream retries are performed.
+Errors use `{"error":{"code":"...","message":"..."}}`. Validation errors also include `details`. Status codes: 400 invalid input/JSON, 413 oversized body, 415 unsupported content type, 422 model refusal, 429 local rate limit, 502 failed/invalid upstream generation, 503 upstream rate limit, 504 timeout. Requests are limited to 20 per minute per IP, with a 16 KB body limit. No automatic upstream retries are performed.
+
+For a 504, check the server log for `timeoutSource` and `elapsedMs`. If the request reached the server's Gemini deadline, increase `GEMINI_TIMEOUT_MS` in `.env` and restart the server. If Gemini returned HTTP 504, retry with a smaller student batch. Any caller or reverse proxy waiting for the result needs a deadline longer than the server's Gemini deadline.
+
+For a 502, the server log includes `upstreamStatus` when Gemini returned an HTTP error. A transport failure logs `upstreamFailure: "gemini_transport"` and includes a `networkCode` when available.
 
 ## Verify
 
