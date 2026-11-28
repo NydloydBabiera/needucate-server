@@ -1,12 +1,17 @@
+import { loadEnvFile } from "node:process";
 import { createGeminiClient, defaultGeminiTimeoutMs } from "./gemini.js";
 import { createStudentFeedbackGenerators } from "./student-feedback.js";
 import { createApp } from "./app.js";
 import { createQuestionnaireGenerator } from "./questionnaire.js";
 
-if (
-  !process.env.GEMINI_API_KEY?.trim() ||
-  process.env.GEMINI_API_KEY === "your_gemini_api_key_here"
-) {
+try {
+  loadEnvFile(new URL("../.env", import.meta.url));
+} catch (error) {
+  if (error.code !== "ENOENT") throw error;
+}
+
+const apiKey = process.env.GEMINI_API_KEY?.trim();
+if (!apiKey || apiKey === "your_gemini_api_key_here") {
   throw new Error("Set GEMINI_API_KEY in .env before starting the server.");
 }
 const port = Number(process.env.PORT || 3000);
@@ -18,11 +23,12 @@ if (!Number.isInteger(timeout) || timeout < 1 || timeout > 2_147_483_647)
     "GEMINI_TIMEOUT_MS must be an integer between 1 and 2147483647.",
   );
 const client = createGeminiClient({
-  apiKey: process.env.GEMINI_API_KEY,
+  apiKey,
   timeout,
 });
 const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
-const feedbackModel = process.env.GEMINI_FEEDBACK_MODEL?.trim() || "gemini-3.5-flash-lite";
+const feedbackModel =
+  process.env.GEMINI_FEEDBACK_MODEL?.trim() || "gemini-3.5-flash-lite";
 const app = createApp({
   generateQuestionnaire: createQuestionnaireGenerator(client, model),
   ...createStudentFeedbackGenerators(client, feedbackModel),
